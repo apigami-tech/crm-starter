@@ -1,0 +1,5 @@
+node_modules/
+dist/
+# Apigami resolves the packages itself when a version is written, and refuses one published in the last 3 days.
+package-lock.json
+*.tsbuildinfo

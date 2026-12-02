@@ -1,0 +1,2176 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "CRM",
+    "description": "A team's shared contacts: a list to filter and search, a record per contact with the emails the team exchanged with them, and the people of the team.",
+    "version": "1.4.0"
+  },
+  "x-apigami": {
+    "manifest_version": 2,
+    "slug": "acme-crm",
+    "entrypoint": "src/server.ts",
+    "database": "sqlite",
+    "permissions": [
+      "identity"
+    ],
+    "domains": [
+      {
+        "domain": "mail.google.com",
+        "via": "extension"
+      }
+    ],
+    "subapps": [
+      {
+        "app_id": "70dbe736-08dd-433c-954e-38cf54c131aa",
+        "is_mcp_exposed": true
+      },
+      {
+        "app_id": "7224f3ef-e55e-45d4-a966-ce9503ad3c0b",
+        "is_optional": true
+      }
+    ],
+    "pages": [
+      {
+        "kind": "home",
+        "id": "contacts",
+        "title": "Contacts",
+        "page_url": "/"
+      },
+      {
+        "kind": "page",
+        "id": "team",
+        "title": "Team",
+        "page_url": "/team"
+      },
+      {
+        "kind": "page",
+        "id": "connectors",
+        "title": "Connectors",
+        "page_url": "/connectors",
+        "alias": {
+          "app_id": "70dbe736-08dd-433c-954e-38cf54c131aa",
+          "page": "home"
+        }
+      },
+      {
+        "kind": "side_panel",
+        "id": "gmail",
+        "title": "CRM",
+        "page_url": "/gmail",
+        "show_only_on_domains": [
+          "mail.google.com"
+        ]
+      }
+    ],
+    "crons": [
+      {
+        "id": "purge",
+        "action": "internal.purge",
+        "interval_minutes": 1440,
+        "audience": "application",
+        "input": {}
+      },
+      {
+        "id": "queue-history",
+        "action": "internal.queue_history",
+        "interval_minutes": 5,
+        "audience": "application",
+        "input": {}
+      }
+    ],
+    "subscriptions": [
+      {
+        "type": "message.*",
+        "action": "internal.receive_message_event"
+      },
+      {
+        "type": "connection.*",
+        "action": "internal.receive_connection_event"
+      }
+    ]
+  },
+  "paths": {
+    "/api/me/get": {
+      "post": {
+        "operationId": "me.get",
+        "summary": "Read who is signed in",
+        "description": "Answers the team member the page serves. Refused for a person who was not invited to the CRM.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The team member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "person": {
+                      "$ref": "#/components/schemas/Person"
+                    }
+                  },
+                  "required": [
+                    "person"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/contact/list": {
+      "post": {
+        "operationId": "contact.list",
+        "summary": "List or filter the team's contacts",
+        "description": "Use to go through the team's contacts or answer a question about a group of them: by status, by owner (a team member's id from person_list), those to get back to, how many. Sorts by created_at, name or follow_up_on; total counts every match. Each contact comes with owner_name and without its notes, which contact_get reads. To find one contact or email from a few words, call search_query: it ranks matches and shows where the words were found. 50 per page by default, 100 at most; pass next_cursor back as cursor with the same sort and filters.",
+        "x-apigami": {
+          "is_mcp_tool": true,
+          "is_read_only": true
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "query": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "Narrows the list to the contacts whose name, email addresses, phone number or notes hold these words, with no excerpt of where. To look for one contact by words, call search_query instead."
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "new",
+                      "in_discussion",
+                      "customer",
+                      "lost"
+                    ],
+                    "description": "Only the contacts in this status."
+                  },
+                  "owner_person_id": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Only the contacts owned by this team member: their id, which person_list answers."
+                  },
+                  "sort_by": {
+                    "type": "string",
+                    "enum": [
+                      "created_at",
+                      "name",
+                      "follow_up_on"
+                    ],
+                    "default": "created_at"
+                  },
+                  "sort_direction": {
+                    "type": "string",
+                    "enum": [
+                      "asc",
+                      "desc"
+                    ],
+                    "default": "desc"
+                  },
+                  "cursor": {
+                    "type": "string",
+                    "maxLength": 2000,
+                    "description": "The next_cursor of the previous page, sent with the same sort and filters: under others it is refused."
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100,
+                    "default": 50,
+                    "description": "How many contacts at most; for more, page with next_cursor."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One page of contacts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "contacts": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ContactSummary"
+                      }
+                    },
+                    "next_cursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Null on the last page."
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "How many contacts the filters match, on every page together."
+                    }
+                  },
+                  "required": [
+                    "contacts",
+                    "next_cursor",
+                    "total"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/contact/list_ids": {
+      "post": {
+        "operationId": "contact.list_ids",
+        "summary": "List the ids of contacts",
+        "description": "Answers the id of every contact the filters match, for a selection that goes beyond the page shown.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "query": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "Words to look for in names, email addresses, phone numbers and notes. Accents and case are ignored, and the last word may be unfinished."
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "new",
+                      "in_discussion",
+                      "customer",
+                      "lost"
+                    ],
+                    "description": "Only the contacts in this status."
+                  },
+                  "owner_person_id": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Only the contacts owned by this team member."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The ids",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    }
+                  },
+                  "required": [
+                    "ids"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/contact/get": {
+      "post": {
+        "operationId": "contact.get",
+        "summary": "Read one contact with its notes",
+        "description": "Use once you have a contact's id, from contact_list or search_query, to read everything the team keeps on that contact: name, email addresses, phone, status, owner, follow-up day and the whole notes, which the other two leave out. The emails exchanged with the contact are read with contact_list_messages.",
+        "x-apigami": {
+          "is_mcp_tool": true,
+          "is_read_only": true
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The contact",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "contact": {
+                      "$ref": "#/components/schemas/Contact"
+                    }
+                  },
+                  "required": [
+                    "contact"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/contact/create": {
+      "post": {
+        "operationId": "contact.create",
+        "summary": "Add a contact",
+        "description": "Use to add a person to the team's contacts; only the name is required. To give the contact an owner, read the team member's id with person_list. No need to look for a duplicate first: when one of the email addresses already belongs to a contact, nothing is created and that contact is answered unchanged, restored if it had been deleted. Answers the contact with its id, and outcome says which happened: created, found or restored. To change a contact that exists, call contact_update.",
+        "x-apigami": {
+          "is_mcp_tool": true
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "emails": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "email",
+                      "maxLength": 254
+                    },
+                    "maxItems": 20,
+                    "description": "The contact's email addresses. An address belongs to one contact only."
+                  },
+                  "phone": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 50
+                  },
+                  "notes": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 20000
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "new",
+                      "in_discussion",
+                      "customer",
+                      "lost"
+                    ],
+                    "default": "new"
+                  },
+                  "owner_person_id": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 1,
+                    "description": "The id of the team member in charge of the contact, which person_list answers; null for nobody."
+                  },
+                  "follow_up_on": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date",
+                    "description": "The day to get back to the contact, YYYY-MM-DD."
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The contact, created or found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "contact": {
+                      "$ref": "#/components/schemas/Contact"
+                    },
+                    "outcome": {
+                      "type": "string",
+                      "enum": [
+                        "created",
+                        "found",
+                        "restored"
+                      ],
+                      "description": "created: a new contact. found: an address already belonged to this contact. restored: it did, and the contact had been deleted."
+                    }
+                  },
+                  "required": [
+                    "contact",
+                    "outcome"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/contact/update": {
+      "post": {
+        "operationId": "contact.update",
+        "summary": "Change fields of a contact",
+        "description": "Use to change one contact whose id you have: its name, phone, notes, status, owner, follow-up day or email addresses. Only the fields sent change; send null to empty one. emails and notes are replaced whole: to add to them, read the contact with contact_get first and send the full new value. Refused, with a sentence that says why, when an address belongs to another contact. Answers the contact after the change.",
+        "x-apigami": {
+          "is_mcp_tool": true
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "emails": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "email",
+                      "maxLength": 254
+                    },
+                    "maxItems": 20,
+                    "description": "The contact's email addresses. An address belongs to one contact only."
+                  },
+                  "phone": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 50
+                  },
+                  "notes": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 20000
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "new",
+                      "in_discussion",
+                      "customer",
+                      "lost"
+                    ]
+                  },
+                  "owner_person_id": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 1,
+                    "description": "The id of the team member in charge of the contact, which person_list answers; null for nobody."
+                  },
+                  "follow_up_on": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date",
+                    "description": "The day to get back to the contact, YYYY-MM-DD."
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The contact after the change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "contact": {
+                      "$ref": "#/components/schemas/Contact"
+                    }
+                  },
+                  "required": [
+                    "contact"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/contact/delete": {
+      "post": {
+        "operationId": "contact.delete",
+        "summary": "Delete contacts",
+        "description": "Removes contacts from the lists and the search. They can be restored for 30 days, then they are erased.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "minItems": 1,
+                    "maxItems": 500,
+                    "description": "The contacts to delete."
+                  }
+                },
+                "required": [
+                  "ids"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The contacts deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deleted_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "description": "The ids that were deleted by this call."
+                    }
+                  },
+                  "required": [
+                    "deleted_ids"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/contact/restore": {
+      "post": {
+        "operationId": "contact.restore",
+        "summary": "Restore deleted contacts",
+        "description": "Brings back contacts deleted in the last 30 days, as they were.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "minItems": 1,
+                    "maxItems": 500,
+                    "description": "The deleted contacts to bring back."
+                  }
+                },
+                "required": [
+                  "ids"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The contacts restored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "restored_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "description": "The ids that were restored by this call."
+                    }
+                  },
+                  "required": [
+                    "restored_ids"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/search/query": {
+      "post": {
+        "operationId": "search.query",
+        "summary": "Find a contact or an email by words",
+        "description": "Use first to find a contact or an email from words someone remembers: part of a name, an address, a phone number, words of the notes, of a subject or of an email. Accents and case are ignored, the last word may be unfinished, every word must match. Answers the best matches, 5 contacts and 5 emails by default, 20 at most, each with a short excerpt whose found words sit between U+0002 and U+0003, to drop when quoting. Read on with contact_get, contact_list_messages or message_get. To list or count contacts by status or owner, call contact_list.",
+        "x-apigami": {
+          "is_mcp_tool": true,
+          "is_read_only": true
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "query": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 200,
+                    "description": "The words to look for."
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 20,
+                    "default": 5,
+                    "description": "How many contacts, and how many emails, at most."
+                  }
+                },
+                "required": [
+                  "query"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The contacts and the emails found, best match first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "contacts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "contact_id": {
+                            "type": "integer",
+                            "description": "The id to read the contact with."
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "emails": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "snippet": {
+                            "type": "string",
+                            "description": "Where the words were found, as plain text. A matched word sits between the characters U+0002 and U+0003."
+                          }
+                        },
+                        "required": [
+                          "contact_id",
+                          "name",
+                          "emails",
+                          "snippet"
+                        ]
+                      }
+                    },
+                    "messages": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "message_id": {
+                            "type": "integer",
+                            "description": "The id of the email."
+                          },
+                          "contact_id": {
+                            "type": "integer",
+                            "description": "A contact the email was exchanged with: read its exchanges with contact_list_messages."
+                          },
+                          "contact_name": {
+                            "type": "string"
+                          },
+                          "subject": {
+                            "type": "string"
+                          },
+                          "sent_at": {
+                            "type": "string",
+                            "description": "ISO 8601, UTC."
+                          },
+                          "snippet": {
+                            "type": "string",
+                            "description": "Where the words were found, as plain text. A matched word sits between the characters U+0002 and U+0003."
+                          }
+                        },
+                        "required": [
+                          "message_id",
+                          "contact_id",
+                          "contact_name",
+                          "subject",
+                          "sent_at",
+                          "snippet"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "contacts",
+                    "messages"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/person/list": {
+      "post": {
+        "operationId": "person.list",
+        "summary": "List the team's members",
+        "description": "Use to find a team member's id from their name or email: the id is what owner_person_id holds on a contact, in the filter of contact_list and in contact_create and contact_update. Answers everyone who may use the CRM, each with their id, name, email and whether they have joined: someone invited who never opened the CRM has no name yet.",
+        "x-apigami": {
+          "is_mcp_tool": true,
+          "is_read_only": true
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "people": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Person"
+                      }
+                    }
+                  },
+                  "required": [
+                    "people"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/person/invite": {
+      "post": {
+        "operationId": "person.invite",
+        "summary": "Invite a person",
+        "description": "Adds an email address to the team: its owner may then open the CRM. Inviting an address already on the team answers that person.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "format": "email",
+                    "maxLength": 254
+                  }
+                },
+                "required": [
+                  "email"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The person invited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "person": {
+                      "$ref": "#/components/schemas/Person"
+                    }
+                  },
+                  "required": [
+                    "person"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/person/remove": {
+      "post": {
+        "operationId": "person.remove",
+        "summary": "Remove a person",
+        "description": "Takes a person off the team: they can no longer open the CRM, and the contacts they owned have no owner. Nobody removes themself.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The person removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "removed_id": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "required": [
+                    "removed_id"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/internal/purge": {
+      "post": {
+        "operationId": "internal.purge",
+        "summary": "Purge what is no longer kept",
+        "description": "Erases for good the contacts deleted more than 30 days ago, then the emails that touch no address of a contact outside the team any more and those no mailbox of the team holds any more. Run by the daily schedule alone, never for a person.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "How many contacts and emails were erased",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "purged_contact_count": {
+                      "type": "integer"
+                    },
+                    "purged_message_count": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "purged_contact_count",
+                    "purged_message_count"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mailbox/list": {
+      "post": {
+        "operationId": "mailbox.list",
+        "summary": "List the caller's mailboxes",
+        "description": "The mailboxes the person calling attached on the Connectors page, read again from Mails et agenda and stored: the schedule then queues the history of a new one.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The caller's mailboxes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "mailboxes": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Mailbox"
+                      }
+                    }
+                  },
+                  "required": [
+                    "mailboxes"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/contact/list_messages": {
+      "post": {
+        "operationId": "contact.list_messages",
+        "summary": "Read the emails exchanged with a contact",
+        "description": "Use with a contact's id to read the emails any team member exchanged with any of its addresses, by conversation: latest conversation first, emails inside from oldest to latest, each with sender, recipients, date and its first 500 characters; message_get reads one whole. contact_emails says why an address may have no email: team_address (a member's own, never kept), pending (past emails arrive within 5 minutes), queued. 10 conversations by default, 50 at most; pass next_cursor as cursor for older ones. To find an email by words, call search_query. Sends nothing.",
+        "x-apigami": {
+          "is_mcp_tool": true,
+          "is_read_only": true
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "contact_id": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "The id of the contact, from a list or a search."
+                  },
+                  "cursor": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "description": "next_cursor of the previous answer, for older conversations."
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 50,
+                    "default": 10,
+                    "description": "How many conversations at most; for more, page with next_cursor."
+                  }
+                },
+                "required": [
+                  "contact_id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The conversations, the latest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "threads": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "thread_key": {
+                            "type": "string"
+                          },
+                          "messages": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/Message"
+                            }
+                          }
+                        },
+                        "required": [
+                          "thread_key",
+                          "messages"
+                        ]
+                      }
+                    },
+                    "contact_emails": {
+                      "type": "array",
+                      "description": "Each address of the contact, and whether its emails are kept.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "email": {
+                            "type": "string"
+                          },
+                          "history": {
+                            "type": "string",
+                            "enum": [
+                              "team_address",
+                              "pending",
+                              "queued"
+                            ],
+                            "description": "team_address: a team member's address or active mailbox, no email is kept for it. pending: its past emails arrive within five minutes. queued: they were asked for."
+                          }
+                        },
+                        "required": [
+                          "email",
+                          "history"
+                        ]
+                      }
+                    },
+                    "next_cursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Null when there is no older conversation."
+                    }
+                  },
+                  "required": [
+                    "threads",
+                    "contact_emails",
+                    "next_cursor"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/message/get": {
+      "post": {
+        "operationId": "message.get",
+        "summary": "Read one email whole",
+        "description": "Use once you have an email's id, from contact_list_messages or search_query, to read all of its text: those two answer only its start or a snippet. Answers the email with its subject, sender, recipients, date and whole text; a very long text is cut at 50,000 characters, sooner in a non-Latin script. It only reads: no tool here sends an email.",
+        "x-apigami": {
+          "is_mcp_tool": true,
+          "is_read_only": true
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "The id of the email, from contact_list_messages or search_query."
+                  },
+                  "include_html": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Leave out. The CRM's own page sets it to get body_html, the email's HTML source, and a long text uncut, which make the answer too large for a tool."
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The email",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "thread_key": {
+                          "type": "string",
+                          "description": "The same for every email of a conversation."
+                        },
+                        "subject": {
+                          "type": "string"
+                        },
+                        "from": {
+                          "type": "object",
+                          "properties": {
+                            "email": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "email",
+                            "name"
+                          ]
+                        },
+                        "to": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "email": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "email",
+                              "name"
+                            ]
+                          }
+                        },
+                        "cc": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "email": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "email",
+                              "name"
+                            ]
+                          }
+                        },
+                        "sent_at": {
+                          "type": "string",
+                          "description": "ISO 8601, UTC."
+                        },
+                        "body_excerpt": {
+                          "type": "string",
+                          "description": "The first 500 characters of the email as plain text."
+                        },
+                        "body_text": {
+                          "type": "string",
+                          "description": "The whole email as plain text, cut at 50,000 characters, and sooner in a non-Latin script unless include_html is true."
+                        },
+                        "has_html": {
+                          "type": "boolean",
+                          "description": "Whether the email was received as HTML, which the CRM's page then shows in place of the text."
+                        },
+                        "can_reply": {
+                          "type": "boolean",
+                          "description": "Whether the person calling holds this email in an active mailbox of theirs, which replying from the CRM's page needs."
+                        },
+                        "body_html": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "The HTML as received, to show in a sandboxed frame only. Null unless include_html is true, for an email without HTML, and for one with more than 250,000 characters of it."
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "thread_key",
+                        "subject",
+                        "from",
+                        "to",
+                        "cc",
+                        "sent_at",
+                        "body_excerpt",
+                        "body_text",
+                        "has_html",
+                        "can_reply",
+                        "body_html"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/message/reply": {
+      "post": {
+        "operationId": "message.reply",
+        "summary": "Reply to an email",
+        "description": "Sends a plain-text reply in the conversation of an email, from the mailbox in which the person calling holds that email. Refused with 409 when they hold it in no active mailbox. A reply that left is never refused afterwards: do not call again after a 200.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "message_id": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "The email replied to."
+                  },
+                  "body": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 50000,
+                    "description": "The reply, as plain text."
+                  },
+                  "idempotency_key": {
+                    "type": "string",
+                    "minLength": 8,
+                    "maxLength": 255,
+                    "description": "Made once when the reply is opened, and sent again unchanged on a retry. Passed to the mailbox, which may or may not hold a second sending back."
+                  }
+                },
+                "required": [
+                  "message_id",
+                  "body",
+                  "idempotency_key"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The reply sent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/Message"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The reply as stored; null when it left but could not be read back."
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/message/send": {
+      "post": {
+        "operationId": "message.send",
+        "summary": "Write a new email to a contact",
+        "description": "Sends a new plain-text email, outside any conversation, to one address of a contact from an active mailbox of the person calling. Refused with 400 when the address is not one of this contact outside the team, with 409 when the mailbox is not an active one of the caller. An email that left is never refused afterwards: do not call again after a 200.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "contact_id": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "The contact written to."
+                  },
+                  "to": {
+                    "type": "string",
+                    "format": "email",
+                    "maxLength": 254,
+                    "description": "One address of that contact, as contact.get answers it. A team member's address is refused."
+                  },
+                  "connection_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The mailbox the email leaves from: an active one of the caller, as mailbox.list answers it."
+                  },
+                  "subject": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "The subject."
+                  },
+                  "body": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 50000,
+                    "description": "The email, as plain text."
+                  },
+                  "idempotency_key": {
+                    "type": "string",
+                    "minLength": 8,
+                    "maxLength": 255,
+                    "description": "Made once when the email is started, and sent again unchanged on a retry. Passed to the mailbox, which may or may not hold a second sending back."
+                  }
+                },
+                "required": [
+                  "contact_id",
+                  "to",
+                  "connection_id",
+                  "subject",
+                  "body",
+                  "idempotency_key"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The email sent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/Message"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The email as stored; null when it left but could not be read back."
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/gmail/list_correspondents": {
+      "post": {
+        "operationId": "gmail.list_correspondents",
+        "summary": "List the correspondents of the Gmail conversation open in a tab",
+        "description": "For the side panel on Gmail: reads the conversation shown in the tab the panel is open on, and answers the addresses of the people in it, without the caller's own, each with its contact when one has that address. Answers none on the list of emails.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "tab_id": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "description": "apigami.state.tab_id of the side panel; null when Apigami names no tab, which is then found by url."
+                  },
+                  "url": {
+                    "type": "string",
+                    "description": "apigami.state.url of the side panel: the address of the tab."
+                  }
+                },
+                "required": [
+                  "tab_id",
+                  "url"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The correspondents of the conversation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "correspondents": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "email": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "contact": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "integer"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "The contact with that address, null when there is none yet."
+                          }
+                        },
+                        "required": [
+                          "email",
+                          "name",
+                          "contact"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "correspondents"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/internal/receive_connection_event": {
+      "post": {
+        "operationId": "internal.receive_connection_event",
+        "summary": "Receive a mailbox event",
+        "description": "Subscribed to connection.*: stores the mailbox a member attached, or its new status, when the event is newer than what is known. Run by Apigami alone.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "description": "The event's type."
+                  },
+                  "app_id": {
+                    "type": "string",
+                    "description": "The application that emitted the event."
+                  },
+                  "user_ref": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The person the event is about."
+                  },
+                  "data": {
+                    "description": "What the emitting application wrote, read only once app_id is the one expected."
+                  }
+                },
+                "required": [
+                  "type",
+                  "app_id",
+                  "user_ref",
+                  "data"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What became of the event",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "outcome": {
+                      "type": "string",
+                      "enum": [
+                        "saved",
+                        "ignored"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "outcome"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/internal/receive_message_event": {
+      "post": {
+        "operationId": "internal.receive_message_event",
+        "summary": "Receive an email event",
+        "description": "Subscribed to message.*: the event is only a notice. Queues internal.sync_message for the member whose mailbox holds the email. Run by Apigami alone.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "description": "The event's type."
+                  },
+                  "app_id": {
+                    "type": "string",
+                    "description": "The application that emitted the event."
+                  },
+                  "user_ref": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The person the event is about."
+                  },
+                  "data": {
+                    "description": "What the emitting application wrote, read only once app_id is the one expected."
+                  }
+                },
+                "required": [
+                  "type",
+                  "app_id",
+                  "user_ref",
+                  "data"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What became of the event",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "outcome": {
+                      "type": "string",
+                      "enum": [
+                        "queued",
+                        "ignored"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "outcome"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/internal/queue_history": {
+      "post": {
+        "operationId": "internal.queue_history",
+        "summary": "Queue the history of new addresses and new mailboxes",
+        "description": "Queues, in message_history, the past emails to fetch: for each address added to a contact and each mailbox attached since the last run, a task per mailbox and per 10 addresses. Run by the schedule alone, every 5 minutes, never for a person.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "How many tasks were queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "queued_task_count": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "queued_task_count"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/internal/sync_message": {
+      "post": {
+        "operationId": "internal.sync_message",
+        "summary": "Read one email again and store it",
+        "description": "A task of the queue incoming_messages, run for the member whose mailbox holds the email: reads it again in Mails et agenda and stores it when it touches an address of a contact. Storing twice changes nothing.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "grant_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The mailbox, as Mails et agenda names it in its paths."
+                  },
+                  "message_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The email's id in that mailbox."
+                  }
+                },
+                "required": [
+                  "grant_id",
+                  "message_id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What became of the email",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "outcome": {
+                      "type": "string",
+                      "enum": [
+                        "stored",
+                        "ignored"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "outcome"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/internal/sync_history": {
+      "post": {
+        "operationId": "internal.sync_history",
+        "summary": "Store the past emails of a mailbox with some addresses",
+        "description": "A task of the queue message_history, run for the member of the mailbox: reads one page of the emails that mailbox exchanged with these addresses and stores them. Answers X-Apigami-Continue while pages remain, and 503 with Retry-After while the mailbox's index is incomplete.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "grant_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The mailbox, by its grant in Mails et agenda."
+                  },
+                  "emails": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 10,
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Addresses of contacts."
+                  },
+                  "page_token": {
+                    "type": "string",
+                    "maxLength": 4000,
+                    "description": "Where the previous page of this task stopped."
+                  }
+                },
+                "required": [
+                  "grant_id",
+                  "emails"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "How many emails this page stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "stored_count": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "stored_count"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Contact": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "emails": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Free text the team writes about the contact, 20,000 characters at most."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "new",
+              "in_discussion",
+              "customer",
+              "lost"
+            ]
+          },
+          "owner_person_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The team member in charge of the contact."
+          },
+          "owner_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The owner's name, or their email while they have not joined; null without owner."
+          },
+          "follow_up_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The day to get back to the contact, YYYY-MM-DD."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "ISO 8601, UTC."
+          },
+          "updated_at": {
+            "type": "string",
+            "description": "ISO 8601, UTC."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "emails",
+          "phone",
+          "notes",
+          "status",
+          "owner_person_id",
+          "owner_name",
+          "follow_up_on",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "ContactSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "emails": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "new",
+              "in_discussion",
+              "customer",
+              "lost"
+            ]
+          },
+          "owner_person_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The team member in charge of the contact."
+          },
+          "owner_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The owner's name, or their email while they have not joined; null without owner."
+          },
+          "follow_up_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The day to get back to the contact, YYYY-MM-DD."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "ISO 8601, UTC."
+          },
+          "updated_at": {
+            "type": "string",
+            "description": "ISO 8601, UTC."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "emails",
+          "phone",
+          "status",
+          "owner_person_id",
+          "owner_name",
+          "follow_up_on",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "Person": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null until the person has opened the CRM."
+          },
+          "has_joined": {
+            "type": "boolean",
+            "description": "False while the person is invited and has never opened the CRM."
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "name",
+          "has_joined"
+        ]
+      },
+      "Message": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "thread_key": {
+            "type": "string",
+            "description": "The same for every email of a conversation."
+          },
+          "subject": {
+            "type": "string"
+          },
+          "from": {
+            "type": "object",
+            "properties": {
+              "email": {
+                "type": "string"
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "email",
+              "name"
+            ]
+          },
+          "to": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "email": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "email",
+                "name"
+              ]
+            }
+          },
+          "cc": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "email": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "email",
+                "name"
+              ]
+            }
+          },
+          "sent_at": {
+            "type": "string",
+            "description": "ISO 8601, UTC."
+          },
+          "body_excerpt": {
+            "type": "string",
+            "description": "The first 500 characters of the email as plain text."
+          },
+          "has_html": {
+            "type": "boolean",
+            "description": "Whether the email was received as HTML, which the CRM's page then shows in place of the text."
+          },
+          "can_reply": {
+            "type": "boolean",
+            "description": "Whether the person calling holds this email in an active mailbox of theirs, which replying from the CRM's page needs."
+          }
+        },
+        "required": [
+          "id",
+          "thread_key",
+          "subject",
+          "from",
+          "to",
+          "cc",
+          "sent_at",
+          "body_excerpt",
+          "has_html",
+          "can_reply"
+        ]
+      },
+      "Mailbox": {
+        "type": "object",
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "reconnect_required",
+              "revoked"
+            ],
+            "description": "Only an active mailbox receives new emails and sends a reply."
+          }
+        },
+        "required": [
+          "connection_id",
+          "email",
+          "status"
+        ]
+      }
+    }
+  }
+}
