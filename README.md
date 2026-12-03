@@ -54,8 +54,8 @@ The Connectors hub is public, available to everyone: nothing to ask for before y
    Apigami installs the packages and runs `npm run build` itself.
    `zip -r - . -x 'node_modules/*' 'dist/*' '.git/*' '*.tsbuildinfo'` is the archive to send.
 5. `app_run` tries an action on that version, as many times as needed. A trial writes to the production
-   database. Before the first `app_deploy`, the actions that call a sub-app (`mailbox.list`, `message.*`)
-   answer 502: try `contact.*` first, deploy, then try the rest.
+   database. A trial cannot call a sub-app, only a deployed version carries who calls: before
+   `app_deploy`, `mailbox.list` and `message.*` answer 502. Try `contact.*` first, deploy, then try the rest.
 6. `app_deploy`, then `app_run` once more on that version, which publishing asks for, and `app_page_preview` to
    look at a page. A page is only seen once deployed: `vite dev` has
    no session and shows nothing.
