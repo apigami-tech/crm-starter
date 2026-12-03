@@ -52,10 +52,12 @@ The Connectors hub is public, available to everyone: nothing to ask for before y
 
 4. `app_version_upload` (or `app_version_write`) writes a version from the sources, never from `dist/`:
    Apigami installs the packages and runs `npm run build` itself.
+   `zip -r - . -x 'node_modules/*' 'dist/*' '.git/*' '*.tsbuildinfo'` is the archive to send.
 5. `app_run` tries an action on that version, as many times as needed. A trial writes to the production
    database. Before the first `app_deploy`, the actions that call a sub-app (`mailbox.list`, `message.*`)
    answer 502: try `contact.*` first, deploy, then try the rest.
-6. `app_deploy`, then `app_page_preview` to look at a page. A page is only seen once deployed: `vite dev` has
+6. `app_deploy`, then `app_run` once more on that version, which publishing asks for, and `app_page_preview` to
+   look at a page. A page is only seen once deployed: `vite dev` has
    no session and shows nothing.
 7. `app_publish`. A new app is `private`, open to the members of your Apigami group only: make it `unlisted`
    (`app_settings`) before inviting anyone else, and give them the connect link, not the app's bare address.
@@ -227,7 +229,7 @@ order. Each line names what to delete unless it says otherwise.
 6. `src/server/search.ts`: `MessageSearchRow`, the statement on `messages_search`, `messages` in both answers.
 7. `src/server/testing.ts`: everything from `type FakeTask` down.
 8. Tests: in `search.test.ts`, the two tests that call `createFakeOutside`, and the three imports they alone
-   used; in `contacts.test.ts`, `purged_message_count: 0`; in `ContactForm.test.tsx`, the two mail actions of
+   used, `createFakeOutside`, `cronCaller` and `runWaitingTasks`; in `contacts.test.ts`, `purged_message_count: 0`; in `ContactForm.test.tsx`, the two mail actions of
    the stub and the second half of the focus test, from its `cleanup()`.
 9. `src/client/App.tsx`: the imports and routes of `ConnectorsPage` and `GmailPanel`. `Layout.tsx`:
    `isOnConnectors`, the `mailbox.list` query with its two imports, the Connectors link.
@@ -240,13 +242,15 @@ order. Each line names what to delete unless it says otherwise.
     `/api/internal/sync_history`; `messages` in the answer of `search.query`, `purged_message_count` in that of
     `internal.purge`, each also in its `required`. Under `components`: `Message` and `Mailbox`. Then reword what
     still speaks of emails exchanged: the descriptions of `info`, `contact.list`, `contact.get`, `search.query`
-    and `internal.purge`, and the summary of `search.query`.
+    and `internal.purge`, the summary and the `limit` of `search.query`, and the answers of both. None may still
+    name `contact_list_messages` or `message_get`.
 11. `src/manifest.test.ts`: the imports of `CONNECTORS_ALIAS_PATH` and `GMAIL_DOMAIN`; `contact.list_messages`
     and `message.get` in the list of tools; `...apigami.subscriptions`; in the last test, everything after the
     `for` loop.
 
 `npm run build && npm test` then pass, 73 tests in 7 files. What is left: contacts, the team, the search
-and an MCP server of six tools. This file still describes the mails: cut what names them.
+and an MCP server of six tools. This file still describes the mails: cut what names them, as
+in the comments and test titles `grep -rniE 'mails?\b|subscription|createFakeOutside' src` still finds.
 
 ## How the mails come in
 
