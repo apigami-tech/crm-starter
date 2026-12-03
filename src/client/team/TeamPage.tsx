@@ -74,8 +74,8 @@ export const TeamPage = () => {
           </p>
         )}
         <p className="text-sm text-muted-foreground">
-          Outside your Apigami group, nobody can connect while the application is private: have your AI assistant
-          make it unlisted first (app_settings, visibility).
+          Colleagues of your Apigami team can open the link. Anyone else cannot while the application is private:
+          ask your AI assistant to open it to people who have the link.
         </p>
       </form>
 

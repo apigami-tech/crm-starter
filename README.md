@@ -58,7 +58,9 @@ The Connectors hub is public, available to everyone: nothing to ask for before y
    `app_deploy`, `mailbox.list` and `message.*` answer 502. Try `contact.*` first, deploy, then try the rest.
 6. `app_deploy`, then `app_run` once more on that version, which publishing asks for, and `app_page_preview` to
    look at a page. A page is only seen once deployed: `vite dev` has
-   no session and shows nothing.
+   no session and shows nothing. With the Gmail panel, the first preview waits for the person to authorize
+   `mail.google.com` in the Apigami window: tell them, or take the panel out first (see "Without the Gmail
+   panel").
 7. `app_publish`. A new app is `private`, open to the members of your Apigami group only: make it `unlisted`
    (`app_settings`) before inviting anyone else, and give them the connect link, not the app's bare address.
 
@@ -206,6 +208,39 @@ under `src/client/<objects>/`, a `Route` in `App.tsx` and a link in `Layout.tsx`
   unique key is one `insert … returning id` and its search row, in one batch.
 - Searched, it gets its own FTS5 table kept by its write functions, as `messages_search` is; `search.query`
   runs one more statement and answers one more list, which the palette shows as one more group.
+
+## Another language
+
+There is no translation layer: every text is an English literal where it is used. What a person reads is in
+the components of `src/client/` (`Layout.tsx` and the folders `contacts/`, `messages/`, `gmail/`, `search/`,
+`team/`, `connectors/`), in `src/shared/contacts.ts` (`CONTACT_STATUS_LABELS`, the two messages of the name)
+and in the sentences of `new ActionError(…)` under `src/server/`, which the pages show as they are. The
+quickest way is to rewrite those literals in place, one folder at a time, together with the tests that pin
+them (`getByText`, `getByRole` in `src/client/**/*.test.tsx`, a few messages in `src/server/*.test.ts`), then
+`lang` in `index.html`, the `'en'` of `Intl.ListFormat` in `ContactMessages.tsx` and the page titles of
+`manifest.json`. Dates already follow the browser. Leave `src/client/components/ui/` and the operation
+descriptions of `manifest.json`, read by an AI, as they are.
+
+## Without the Gmail panel
+
+The panel is why the app declares the site `mail.google.com`. Without it the app asks for no site, so nobody
+authorizes one and a page previews at once. The mails stay on the contact's sheet. In this order, each line
+names what to delete:
+
+1. Files: `src/shared/gmail.ts`, `src/server/gmail.ts`, `src/server/gmail.test.ts`, the folder
+   `src/client/gmail/`.
+2. `src/shared/actions.ts`: the import of `./gmail` and the line of `gmail.list_correspondents`.
+3. `src/server.ts`: the import and the `app.route` of `gmailRoutes`.
+4. `src/client/App.tsx`: the import of `GmailPanel`, its `Route` at `/gmail` and the comment above it.
+5. `src/server/testing.ts`, in `createFakeOutside`: the fields `gmailTabHtml`, `gmailTabs` and `tabReads` with
+   their two comments, and the two `if` on `/call` (`tabs.list`, `tabs.read`).
+6. `manifest.json`, under `x-apigami`: the key `domains`, and the page `gmail`, the last of `pages`. Under
+   `paths`: `/api/gmail/list_correspondents`.
+7. `src/manifest.test.ts`: the import of `GMAIL_DOMAIN`, and the last four lines of the last test, from the
+   comment "A side panel only shows on a site" to the `expect` on `apigami.domains`.
+
+`npm run build && npm test` then pass, 133 tests in 10 files. This file still describes the panel: cut what
+`grep -rnw Gmail README.md src` still finds, here and in three comments.
 
 ## Without the mails
 
