@@ -32,8 +32,7 @@ Create your repository from this template, then add the Apigami MCP server, `htt
 to your AI assistant (<https://www.apigami.com/docs/mcp/>): it signs you in to your Apigami account. Install
 the Apigami extension in Chrome when it asks. The steps below name its tools.
 
-The Connectors hub is opened group by group: write to contact@apigami.com with your group's name before
-step 4, or `app_version_write` answers `subapp_not_published`.
+The Connectors hub is public, available to everyone: nothing to ask for before you write your version.
 
 1. Replace the slug `acme-crm` in `manifest.json` (`x-apigami.slug`). It is public, and the address of
    the MCP server carries it (`/mcp/{slug}`). Change the titles in `manifest.json` and `index.html` if you want another name.
@@ -291,8 +290,7 @@ One each: the trap, then the rule. A name in brackets is a page of the Apigami d
   (`ConnectorsPage.tsx`, at `/settings/connectors`), never the sub-app's address. The sub-app must list
   `"apigami"` in its own `x-apigami.embeddable_on`, or the frame is refused. Firefox and Safari before 26.2
   keep no session in a frame: keep the "Open in a tab" link to the alias beside it. (`app-page-sessions`)
-- The hub is `unlisted`: a group it does not allow is refused `subapp_not_published` when it writes a
-  version. Ask for it at contact@apigami.com.
+- The hub is `public`: any group can declare it as a sub-app.
 
 **Mails**
 
