@@ -221,7 +221,7 @@ order. Each line names what to delete unless it says otherwise.
    `purged_message_count` in `purgeOutputSchema`.
 4. `src/server.ts`: the import and the `app.route` of `gmailRoutes`, `mailboxRoutes`, `messageRoutes`.
 5. `src/server/contacts.ts`: the import of `unlinkedMessageDeletionsOf`; in `internal.purge`, its line of the
-   batch, `purgedMessages` and `purged_message_count`; in `contact.update`, the last statement on
+   batch, `purgedMessages` (the destructuring becomes `[, purgedContacts]`) and `purged_message_count`; in `contact.update`, the last statement on
    `contact_emails` becomes `insert or replace into contact_emails (email, contact_id) select value, ?1 from
    json_each(?2) order by key`.
 6. `src/server/search.ts`: `MessageSearchRow`, the statement on `messages_search`, `messages` in both answers.
@@ -232,14 +232,15 @@ order. Each line names what to delete unless it says otherwise.
 9. `src/client/App.tsx`: the imports and routes of `ConnectorsPage` and `GmailPanel`. `Layout.tsx`:
    `isOnConnectors`, the `mailbox.list` query with its two imports, the Connectors link.
    `contacts/ContactSheet.tsx`: `ContactMessages`, its import and its `div`; `hash` and `initialFocus`.
-   `search/SearchPalette.tsx`: `FoundMessage`, the `Emails` group, both `'message_id' in foundItem` branches,
+   `search/SearchPalette.tsx`: `FoundMessage` (`FoundItem` is then `FoundContact` alone), the `Emails` group, the
+   message side of the two `'message_id' in foundItem` tests, keeping the contact side,
    the import of `formatInstant`, and "and emails", "or email" in its four texts.
 10. `manifest.json`, under `x-apigami`: the keys `domains`, `subapps` and `subscriptions`, the pages `connectors`
     and `gmail`, the cron `queue-history`. Under `paths`: the last eleven, `/api/mailbox/list` to
     `/api/internal/sync_history`; `messages` in the answer of `search.query`, `purged_message_count` in that of
-    `internal.purge`, each also in its `required`. Under `components`: `Message` and `Mailbox`. Then reword the
-    five descriptions that still speak of emails exchanged: `info`, `contact.list`, `contact.get`,
-    `search.query`, `internal.purge`.
+    `internal.purge`, each also in its `required`. Under `components`: `Message` and `Mailbox`. Then reword what
+    still speaks of emails exchanged: the descriptions of `info`, `contact.list`, `contact.get`, `search.query`
+    and `internal.purge`, and the summary of `search.query`.
 11. `src/manifest.test.ts`: the imports of `CONNECTORS_ALIAS_PATH` and `GMAIL_DOMAIN`; `contact.list_messages`
     and `message.get` in the list of tools; `...apigami.subscriptions`; in the last test, everything after the
     `for` loop.
