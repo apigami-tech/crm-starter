@@ -15,8 +15,11 @@ export const TeamPage = () => {
   const people = useQuery(actionQuery('person.list', {}))
   // Removing cannot be undone and takes the person's contacts their owner: it is confirmed first.
   const [personToRemove, setPersonToRemove] = useState<Person | null>(null)
-  // An invitation sends no message: the person gets in by opening the CRM, at this address.
-  const crmAddress = window.location.origin
+  // An invitation sends no message: the person gets in by the connect link, which signs them in first.
+  const connectLink = useQuery({
+    queryKey: ['connect-link'],
+    queryFn: async () => `https://app.apigami.com/connect?app_id=${(await apigami.ready()).app_id}`,
+  }).data
 
   const invitePerson = useMutation({ mutationFn: (email: string) => api('person.invite', { email }) })
   const removePerson = useMutation({
@@ -56,17 +59,23 @@ export const TeamPage = () => {
           <Button type="submit" disabled={invitePerson.isPending}>Invite</Button>
         </div>
         {invitePerson.isError && <p role="alert" className="text-sm text-destructive">{errorMessageOf(invitePerson.error)}</p>}
-        <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
-          An invited person signs in with that email at <span className="text-foreground">{crmAddress}</span>
-          <Button
-            type="button"
-            variant="link"
-            size="sm"
-            className="px-0"
-            onClick={() => navigator.clipboard.writeText(crmAddress).then(() => toast('Address copied'))}
-          >
-            Copy
-          </Button>
+        {connectLink && (
+          <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
+            An invited person signs in with that email at <span className="break-all text-foreground">{connectLink}</span>
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              className="px-0"
+              onClick={() => navigator.clipboard.writeText(connectLink).then(() => toast('Link copied'))}
+            >
+              Copy
+            </Button>
+          </p>
+        )}
+        <p className="text-sm text-muted-foreground">
+          Outside your Apigami group, nobody can connect while the application is private: have your AI assistant
+          make it unlisted first (app_settings, visibility).
         </p>
       </form>
 

@@ -14,7 +14,11 @@ MCP server.
   `/contacts/:id` where each field is saved when the person leaves it; several email addresses per contact,
   unique across contacts; bulk deletion with "Undo"; a daily purge of what was deleted 30 days ago.
 - **Team**: `people` is the guest list and what a contact's owner points to. The first person to open the CRM
-  enters; everyone else is invited by email. Any member invites and removes.
+  enters; everyone else is invited by email (`person.invite`). Any member invites and removes. An invitation
+  sends nothing: give the person the connect link the Team page shows,
+  `https://app.apigami.com/connect?app_id=…`, where they sign in with that email. While the app is `private`,
+  only members of your Apigami group can connect: for anyone else, make it `unlisted` first (`app_settings`,
+  `visibility`).
 - **Mails**: each member attaches a mailbox on the Connectors page. The mails exchanged with an address of a
   contact are copied once for the whole team and shown by conversation in the contact's sheet. Whoever holds
   a mail replies in place, in plain text, and "New email" writes to an address of the contact from a mailbox
@@ -34,9 +38,10 @@ the Apigami extension in Chrome when it asks. The steps below name its tools.
 
 The Connectors hub is public, available to everyone: nothing to ask for before you write your version.
 
-1. Replace the slug `acme-crm` in `manifest.json` (`x-apigami.slug`). It is public, and the address of
+1. `app_settings` without `app_id` creates the application, and proposes a slug.
+2. Replace the slug `acme-crm` in `manifest.json` (`x-apigami.slug`) with it. It is public, and the address of
    the MCP server carries it (`/mcp/{slug}`). Change the titles in `manifest.json` and `index.html` if you want another name.
-2. Check it locally, with Node 22.13 or later: the tests use Node's built-in SQLite. There is no lockfile on
+3. Check it locally, with Node 22.13 or later: the tests use Node's built-in SQLite. There is no lockfile on
    purpose (Apigami resolves the packages itself): use `npm install`, `npm ci` fails.
 
    ```sh
@@ -45,7 +50,6 @@ The Connectors hub is public, available to everyone: nothing to ask for before y
    npm test        # vitest under Node: the server on an in-memory SQLite, the pages, the manifest
    ```
 
-3. `app_settings` without `app_id` creates the application.
 4. `app_version_upload` (or `app_version_write`) writes a version from the sources, never from `dist/`:
    Apigami installs the packages and runs `npm run build` itself.
 5. `app_run` tries an action on that version, as many times as needed. A trial writes to the production
@@ -53,8 +57,8 @@ The Connectors hub is public, available to everyone: nothing to ask for before y
    answer 502: try `contact.*` first, deploy, then try the rest.
 6. `app_deploy`, then `app_page_preview` to look at a page. A page is only seen once deployed: `vite dev` has
    no session and shows nothing.
-7. `app_publish`. A new app is `private`, open to the members of your Apigami group only: see the pitfalls
-   before inviting anyone else.
+7. `app_publish`. A new app is `private`, open to the members of your Apigami group only: make it `unlisted`
+   (`app_settings`) before inviting anyone else, and give them the connect link, not the app's bare address.
 
 The app declares two sub-apps by their public `app_id`: the Connectors hub (`70dbe736…`) and Mails et agenda
 (`7224f3ef…`). `catalog_read` answers the contract of each.
@@ -200,6 +204,48 @@ under `src/client/<objects>/`, a `Route` in `App.tsx` and a link in `Layout.tsx`
   unique key is one `insert … returning id` and its search row, in one batch.
 - Searched, it gets its own FTS5 table kept by its write functions, as `messages_search` is; `search.query`
   runs one more statement and answers one more list, which the palette shows as one more group.
+
+## Without the mails
+
+For a shared list alone: the mails, the Gmail panel and the Connectors page come out in one pass, in this
+order. Each line names what to delete unless it says otherwise.
+
+1. Files: `migrations/0002_mailboxes_and_messages.sql` (already applied by a trial? keep it, its tables stay
+   empty); in `src/shared/`, `events.ts`, `gmail.ts`, `mailboxes.ts`, `messages.ts`; in `src/server/`,
+   `mail-app.ts`, then `gmail`, `mailboxes` and `messages`, each `.ts` and `.test.ts`; in `src/client/`, the
+   folders `connectors/`, `gmail/`, `messages/`.
+2. `src/shared/actions.ts`: the imports of `gmail`, `mailboxes`, `messages` and every action that reads them,
+   `mailbox.list` to `gmail.list_correspondents` and `internal.receive_connection_event` to
+   `internal.sync_history`. `internal.purge` stays.
+3. `src/shared/search.ts`: `messages` in `searchQueryOutputSchema`. `src/shared/contacts.ts`:
+   `purged_message_count` in `purgeOutputSchema`.
+4. `src/server.ts`: the import and the `app.route` of `gmailRoutes`, `mailboxRoutes`, `messageRoutes`.
+5. `src/server/contacts.ts`: the import of `unlinkedMessageDeletionsOf`; in `internal.purge`, its line of the
+   batch, `purgedMessages` and `purged_message_count`; in `contact.update`, the last statement on
+   `contact_emails` becomes `insert or replace into contact_emails (email, contact_id) select value, ?1 from
+   json_each(?2) order by key`.
+6. `src/server/search.ts`: `MessageSearchRow`, the statement on `messages_search`, `messages` in both answers.
+7. `src/server/testing.ts`: everything from `type FakeTask` down.
+8. Tests: in `search.test.ts`, the two tests that call `createFakeOutside`, and the three imports they alone
+   used; in `contacts.test.ts`, `purged_message_count: 0`; in `ContactForm.test.tsx`, the two mail actions of
+   the stub and the second half of the focus test, from its `cleanup()`.
+9. `src/client/App.tsx`: the imports and routes of `ConnectorsPage` and `GmailPanel`. `Layout.tsx`:
+   `isOnConnectors`, the `mailbox.list` query with its two imports, the Connectors link.
+   `contacts/ContactSheet.tsx`: `ContactMessages`, its import and its `div`; `hash` and `initialFocus`.
+   `search/SearchPalette.tsx`: `FoundMessage`, the `Emails` group, both `'message_id' in foundItem` branches,
+   the import of `formatInstant`, and "and emails", "or email" in its four texts.
+10. `manifest.json`, under `x-apigami`: the keys `domains`, `subapps` and `subscriptions`, the pages `connectors`
+    and `gmail`, the cron `queue-history`. Under `paths`: the last eleven, `/api/mailbox/list` to
+    `/api/internal/sync_history`; `messages` in the answer of `search.query`, `purged_message_count` in that of
+    `internal.purge`, each also in its `required`. Under `components`: `Message` and `Mailbox`. Then reword the
+    five descriptions that still speak of emails exchanged: `info`, `contact.list`, `contact.get`,
+    `search.query`, `internal.purge`.
+11. `src/manifest.test.ts`: the imports of `CONNECTORS_ALIAS_PATH` and `GMAIL_DOMAIN`; `contact.list_messages`
+    and `message.get` in the list of tools; `...apigami.subscriptions`; in the last test, everything after the
+    `for` loop.
+
+`npm run build && npm test` then pass, 73 tests in 7 files. What is left: contacts, the team, the search
+and an MCP server of six tools. This file still describes the mails: cut what names them.
 
 ## How the mails come in
 
